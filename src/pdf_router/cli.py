@@ -56,6 +56,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override [router].log_level",
     )
     parser.add_argument(
+        "--ocr",
+        metavar="ENGINE",
+        default=None,
+        help="OCR engine to use (rapidocr, tesseract, glm_ocr, deepseek_ocr, "
+        "pdf_inspector_ocr, or 'none' to disable). Overrides config.",
+    )
+    parser.add_argument(
         "--no-ocr",
         action="store_true",
         help="Disable OCR fallback entirely (born-digital / text-layer only). "
@@ -193,10 +200,14 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return 0
 
-    # --no-ocr: force the OCR fallback off, regardless of config. This keeps
-    # the run free of any OCR engine / heavy dependency.
+    # --no-ocr / --ocr: force the OCR fallback, regardless of config.
     if args.no_ocr:
         cfg.routing.ocr_fallback_engine = "none"
+    elif args.ocr is not None:
+        _eng = str(args.ocr).strip().lower()
+        if _eng in {"none", "off", "disabled", "no_ocr", "no-ocr"}:
+            _eng = "none"
+        cfg.routing.ocr_fallback_engine = _eng
 
     # pdf-inspector's Rust core is env-wired (PDFIUM_LIB_PATH/ORT_DYLIB_PATH);
     # the CLI bridges the TOML paths into the process env here. The library

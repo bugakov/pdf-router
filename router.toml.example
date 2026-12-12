@@ -138,8 +138,9 @@ log_level = "info"          # debug | info | warning | error; default "warning"
 #            "pdf_inspector_ocr" (PP-OCRv6 Small via pdf-inspector Rust),
 #            "tesseract" (local, requires tesseract binary),
 #            "glm_ocr" (cloud, requires api_key),
-#            "deepseek_ocr" (cloud, requires api_key).
-#ocr_fallback_engine = "rapidocr"
+#            "deepseek_ocr" (cloud, requires api_key),
+#            "none" (disable OCR entirely; scanned pages are left as-is).
+#ocr_fallback_engine = "rapidocr"   # set to "none" to run without OCR
 
 # Engine params live in the [ocr.<engine>] sections above, not here —
 # one source of params per engine. Required keys per engine are checked

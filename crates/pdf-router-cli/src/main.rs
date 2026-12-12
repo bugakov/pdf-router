@@ -52,6 +52,11 @@ struct Cli {
     #[arg(long, default_value = "eng")]
     ocr_lang: String,
 
+    /// Disable OCR entirely (born-digital / text-layer only). Scanned pages
+    /// are left as the inspector produced them; no OCR engine is invoked.
+    #[arg(long)]
+    no_ocr: bool,
+
     /// Export extracted images to output directory
     #[arg(short = 'o', long = "out", value_name = "DIR")]
     out: Option<PathBuf>,
@@ -72,19 +77,23 @@ struct Cli {
 fn main() -> Result<()> {
     let args = Cli::parse();
 
-    let ocr_engine: Option<Arc<dyn OcrEngine>> = match args.ocr.as_deref() {
-        Some("tesseract") => {
-            let langs: Vec<String> = args
-                .ocr_lang
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-            Some(Arc::new(TesseractEngine::new().with_languages(langs)))
+    let ocr_engine: Option<Arc<dyn OcrEngine>> = if args.no_ocr {
+        None
+    } else {
+        match args.ocr.as_deref() {
+            None | Some("none") | Some("off") | Some("disabled") => None,
+            Some("tesseract") => {
+                let langs: Vec<String> = args
+                    .ocr_lang
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                Some(Arc::new(TesseractEngine::new().with_languages(langs)))
+            }
+            Some("mock") => Some(Arc::new(MockOcrEngine::default())),
+            Some(other) => anyhow::bail!("Unsupported OCR engine: {}", other),
         }
-        Some("mock") => Some(Arc::new(MockOcrEngine::default())),
-        Some(other) => anyhow::bail!("Unsupported OCR engine: {}", other),
-        None => None,
     };
 
     let options = ProcessOptions {

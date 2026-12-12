@@ -33,7 +33,7 @@ OCR_ENGINE_REQUIRED_KEYS: dict[str, tuple[str, ...]] = {
 }
 
 #: All selectable engine names for ``routing.ocr_fallback_engine``.
-_KNOWN_OCR_ENGINES = {"rapidocr", *OCR_ENGINE_REQUIRED_KEYS}
+_KNOWN_OCR_ENGINES = {"rapidocr", "none", *OCR_ENGINE_REQUIRED_KEYS}
 
 _KNOWN_TOP_LEVEL = {"router", "ocr", "renderers", "routing", "structure"}
 _KNOWN_ROUTER_KEYS = {"log_level"}
@@ -294,7 +294,7 @@ def _validate_ocr_selection(
             f"[routing] unknown ocr_fallback_engine {engine!r}; "
             f"expected one of {sorted(_KNOWN_OCR_ENGINES)}"
         )
-    if engine != "rapidocr" and engine not in engines:
+    if engine not in ("rapidocr", "none") and engine not in engines:
         required = ", ".join(OCR_ENGINE_REQUIRED_KEYS[engine])
         raise ConfigError(
             f"[routing] ocr_fallback_engine = {engine!r} but no [ocr.{engine}] "
@@ -419,7 +419,10 @@ def _parse_routing(sec: Any) -> RoutingConfig:
     if "images_max_aspect_ratio" in sec:
         cfg.images_max_aspect_ratio = float(sec["images_max_aspect_ratio"])
     if "ocr_fallback_engine" in sec:
-        cfg.ocr_fallback_engine = str(sec["ocr_fallback_engine"])
+        _raw_engine = str(sec["ocr_fallback_engine"]).strip().lower()
+        if _raw_engine in {"none", "off", "disabled", "no_ocr", "no-ocr", "false", "null"}:
+            _raw_engine = "none"
+        cfg.ocr_fallback_engine = _raw_engine
     # garbled_text_policy was added to RoutingConfig but never read here, so
     # the policy was unsettable from TOML (unknown keys only warn — silently
     # ignored). Register + parse it.

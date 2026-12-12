@@ -254,7 +254,7 @@ def process_pdf(
         # SrcTool.PDF_INSPECTOR); needs_ocr is what the report counts on.
         if page.error:
             status = "failed"
-        elif page.needs_ocr:
+        elif page.needs_ocr and config.routing.ocr_fallback_engine != "none":
             status = "ocr"
         else:
             status = "native"
@@ -440,7 +440,10 @@ def process_pdf(
         elif page.src_tool == SrcTool.TEXT_LAYER_UNUSABLE:
             report.pages_unusable += 1
         elif page.needs_ocr:
-            report.pages_ocr += 1
+            if routing_cfg.ocr_fallback_engine == "none":
+                report.pages_native += 1
+            else:
+                report.pages_ocr += 1
         else:
             report.pages_native += 1
 
@@ -533,6 +536,11 @@ def _process_text_for_page(
             # trouble — a clean book never reaches this test at all.
             if suspect_encoding and looks_garbled(page_text):
                 if config.routing.garbled_text_policy == "ocr":
+                    if config.routing.ocr_fallback_engine == "none":
+                        page.markdown = ""
+                        page.blocks = []
+                        page.src_tool = SrcTool.TEXT_LAYER_UNUSABLE
+                        return False
                     page.ocr_reason = "garbled_text_layer"
                 else:
                     # Drop, don't OCR: code soup is not knowledge, and a
@@ -546,6 +554,12 @@ def _process_text_for_page(
         page.ocr_reason = "low_text_quality"
     else:
         page.ocr_reason = "inspector_needs_ocr"
+
+    # OCR disabled (ocr_fallback_engine="none" / --no-ocr): spend nothing,
+    # leave the page as the inspector produced it (needs_ocr stays True so
+    # callers can see OCR was warranted but skipped).
+    if config.routing.ocr_fallback_engine == "none":
+        return False
 
     # Fall through: rasterize + OCR.
     # Set src_tool BEFORE the call so it is correct even on failure.

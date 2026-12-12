@@ -97,12 +97,14 @@ __all__ = [
     "ProgressEvent",
     "UnsupportedFormatError",
     "convert",
+    "convert_no_ocr",
     "iter_zvec_docs",
     "iter_zvec_records",
     "load_config",
     "params_fingerprint",
     "pdf_router_native",
     "process_pdf",
+    "process_pdf_no_ocr",
     "render_chunks",
     "render_docling",
     "render_json",
@@ -329,6 +331,16 @@ def process_pdf(
     if strict and report.pages_failed:
         raise ProcessingError(report)
     return ir, report
+
+
+def process_pdf_no_ocr(pdf_path: str | Path, **kwargs: Any) -> tuple[IR, ProcessingReport]:
+    """Convenience wrapper: run the pipeline with OCR disabled."""
+    return process_pdf(pdf_path, no_ocr=True, **kwargs)
+
+
+def convert_no_ocr(pdf_path: str | Path, **kwargs: Any) -> str:
+    """Convenience wrapper: convert with OCR disabled."""
+    return convert(pdf_path, no_ocr=True, **kwargs)
 
 
 def convert(

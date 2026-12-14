@@ -63,6 +63,11 @@ def build_parser() -> argparse.ArgumentParser:
         "pdf_inspector_ocr, or 'none' to disable). Overrides config.",
     )
     parser.add_argument(
+        "--no-images",
+        action="store_true",
+        help="Skip sidecar image extraction entirely (pure text run; fastest).",
+    )
+    parser.add_argument(
         "--no-ocr",
         action="store_true",
         help="Disable OCR fallback entirely (born-digital / text-layer only). "
@@ -218,7 +223,15 @@ def main(argv: list[str] | None = None) -> int:
     # directory (--out > [renderers].output_dir > ./out) and passes it
     # explicitly to the pipeline (sidecar images) and write_outputs (rendered
     # files). The library core never reads the config key.
-    out_dir = (
+    if args.no_images:
+        sidecar_dir = None
+    else:
+        sidecar_dir = (
+            Path(args.out)
+            if args.out is not None
+            else (cfg.renderers.output_dir or Path("out"))
+        )
+    render_dir = (
         Path(args.out)
         if args.out is not None
         else (cfg.renderers.output_dir or Path("out"))
@@ -235,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
                 if stem.endswith(sfx):
                     stem = stem[:-len(sfx)]
                     break
-            write_outputs(ir, out_dir, stem, config=cfg.renderers)
+            write_outputs(ir, render_dir, stem, config=cfg.renderers)
             return 0
         except docling_renderer.DoclingUnavailableError as exc:
             print(f"error: {exc}", file=sys.stderr)
@@ -248,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
     from pdf_router.core import process_pdf
 
     try:
-        ir, report = process_pdf(str(input_path), cfg, output_dir=out_dir)
+        ir, report = process_pdf(str(input_path), cfg, output_dir=sidecar_dir)
     except UnsupportedFormatError as exc:
         # Usage error, not a document failure: nothing was processed.
         print(f"error: {exc}", file=sys.stderr)
@@ -259,7 +272,7 @@ def main(argv: list[str] | None = None) -> int:
         return 3
 
     try:
-        write_outputs(ir, out_dir, input_path.stem, config=cfg.renderers)
+        write_outputs(ir, render_dir, input_path.stem, config=cfg.renderers)
     except docling_renderer.DoclingUnavailableError as exc:
         # The docling renderer needs the optional extra: a usage error
         # (install the extra), not a document failure.

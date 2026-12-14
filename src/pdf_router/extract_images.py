@@ -264,8 +264,6 @@ def extract_page_images(
     if not raster and not vector and not layout_figures:
         return [], 0
 
-    import pymupdf
-
     did = doc_id_from_path(pdf_path)
     img_dir = page_images_dir(output_dir, did)
 

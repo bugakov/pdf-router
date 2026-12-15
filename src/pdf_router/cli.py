@@ -75,6 +75,13 @@ def build_parser() -> argparse.ArgumentParser:
         "is invoked and no OCR extras are required.",
     )
     parser.add_argument(
+        "--fast",
+        action="store_true",
+        help="Fast path: single-pass extraction at pdf-inspector speed "
+        "(implies --no-ocr; skips doc-level re-extraction, heading "
+        "recovery and sidecar images; text is identical to the full path).",
+    )
+    parser.add_argument(
         "input",
         nargs="?",
         help="Input document path (format detected by content; PDF, DOCX, XLSX, DOC, HTML and DJVU today)",
@@ -214,6 +221,12 @@ def main(argv: list[str] | None = None) -> int:
             _eng = "none"
         cfg.routing.ocr_fallback_engine = _eng
 
+    # --fast: single-pass extraction at pdf-inspector speed. OCR is off in
+    # this mode by contract (a fast run that silently burns 20s/page on
+    # rapidocr would betray the flag); images are off for the same reason.
+    if args.fast:
+        cfg.routing.ocr_fallback_engine = "none"
+
     # pdf-inspector's Rust core is env-wired (PDFIUM_LIB_PATH/ORT_DYLIB_PATH);
     # the CLI bridges the TOML paths into the process env here. The library
     # itself never writes os.environ.
@@ -223,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     # directory (--out > [renderers].output_dir > ./out) and passes it
     # explicitly to the pipeline (sidecar images) and write_outputs (rendered
     # files). The library core never reads the config key.
-    if args.no_images:
+    if args.no_images or args.fast:
         sidecar_dir = None
     else:
         sidecar_dir = (
@@ -261,7 +274,9 @@ def main(argv: list[str] | None = None) -> int:
     from pdf_router.core import process_pdf
 
     try:
-        ir, report = process_pdf(str(input_path), cfg, output_dir=sidecar_dir)
+        ir, report = process_pdf(
+            str(input_path), cfg, output_dir=sidecar_dir, fast=bool(args.fast)
+        )
     except UnsupportedFormatError as exc:
         # Usage error, not a document failure: nothing was processed.
         print(f"error: {exc}", file=sys.stderr)

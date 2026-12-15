@@ -273,7 +273,98 @@ def _extract_ir_pymupdf_fallback(
         doc.close()
 
 
-def extract_ir(path: str | Path) -> IR:
+def _derive_pdf_type(needs_ocr: int, total: int) -> tuple[str, float]:
+    """Derive (pdf_type, confidence) from the per-page OCR-flag share.
+
+    Mirrors how a classifier would route the document, without paying for
+    the second full text-extraction pass. Confidence is deliberately
+    conservative: the derivation is a heuristic, and consumers treat it
+    only as a routing hint (the per-page flags stay exact).
+    """
+    if total == 0:
+        return "text_based", 1.0
+    share = needs_ocr / total
+    if needs_ocr == 0:
+        return "text_based", 0.95
+    if share >= 0.95:
+        return "scanned", 0.90
+    if share <= 0.05:
+        return "image_based", 0.85
+    return "mixed", 0.85
+
+
+def _extract_ir_fast(path: str) -> IR:
+    """One Rust call (extract_pages_markdown) -> IR. The --fast core.
+
+    Text and OCR flags are byte-identical to the full path (same Rust
+    call); only document-level metadata is derived (see extract_ir's
+    docstring) and headings blocks are skipped.
+    """
+    import pdf_inspector
+
+    try:
+        pages_result = pdf_inspector.extract_pages_markdown(path)
+    except Exception as exc:
+        logger.warning(
+            "pdf_inspector.extract_pages_markdown failed (%s), falling back to PyMuPDF: %s", exc, path
+        )
+        return _extract_ir_pymupdf_fallback(path, result=None, exc=exc)
+
+    pages_needing_ocr = list(pages_result.pages_needing_ocr or [])
+    # Per-page flags are the richer source (doc-level list is a subset on
+    # every measured document; per-page flags additionally catch encoding
+    # trouble the doc list misses — ticket text-quality/02). Union keeps
+    # both, 1-indexed either way.
+    per_page_needing = {pm.page + 1 for pm in pages_result.pages if getattr(pm, "needs_ocr", False)}
+    all_needing = sorted(set(pages_needing_ocr) | per_page_needing)
+
+    n_needing = len(all_needing)
+    total = len(pages_result.pages)
+    pdf_type, confidence = _derive_pdf_type(n_needing, total)
+
+    metadata = Metadata(
+        pdf_type=pdf_type,
+        page_count=total,
+        confidence=confidence,
+        processing_time_ms=0.0,
+        title=None,
+        is_complex_layout=bool(getattr(pages_result, "is_complex", False)),
+        has_encoding_issues=n_needing > 0 and len(per_page_needing) > len(pages_needing_ocr),
+        pages_with_tables=list(pages_result.pages_with_tables or []),
+        pages_with_columns=list(pages_result.pages_with_columns or []),
+        pages_needing_ocr=all_needing,
+        ocr_reasons_by_page=[
+            OcrReasonEntry(page=int(e.page), reasons=list(e.reasons))
+            for e in getattr(pages_result, "ocr_reasons_by_page", []) or []
+        ],
+    )
+
+    reason_map = {e.page: e for e in metadata.ocr_reasons_by_page}
+    pages: list[PageResult] = []
+    for pm in pages_result.pages:
+        one_indexed = pm.page + 1
+        needs_ocr = bool(getattr(pm, "needs_ocr", False)) or one_indexed in set(all_needing)
+        reason_entry = reason_map.get(one_indexed)
+        blocks: list[Any] = []
+        blocks.extend(_extract_tables_from_markdown(pm.markdown or ""))
+        pages.append(
+            PageResult(
+                page=pm.page,
+                markdown=pm.markdown or "",
+                needs_ocr=needs_ocr,
+                ocr_reason=(
+                    ", ".join(reason_entry.reasons)
+                    if reason_entry and reason_entry.reasons
+                    else (pm.ocr_reason if hasattr(pm, "ocr_reason") else None)
+                ),
+                src_tool=SrcTool.PDF_INSPECTOR,
+                blocks=blocks,
+            )
+        )
+    return IR(metadata=metadata, pages=pages)
+
+
+def extract_ir(path: str | Path, *, fast: bool = False) -> IR:
     """Extract full IR from a PDF via pdf-inspector.
 
     ``path`` accepts str or Path (coerced here — the Rust pyo3 boundary
@@ -288,7 +379,33 @@ def extract_ir(path: str | Path) -> IR:
     - ``extract_text_with_positions(path)`` — per-glyph position data.
 
     Returns an ``IR`` with fully-populated ``Metadata`` and a ``PageResult`` list.
+
+    ``fast=True`` (CLI ``--fast``): one Rust call instead of four. Measured
+    on a 53 MB / 305-page mixed PDF, the skipped calls cost 3.4s
+    (``process_pdf`` — a second full text extraction run only for
+    document-level metadata) + 1.4s (``extract_text_with_positions`` —
+    per-glyph positions used only for heading recovery) + 0.15s
+    (``extract_structure_elements``). Everything the full path derives from
+    them is reconstructed from ``extract_pages_markdown`` alone:
+
+    - ``pages_needing_ocr`` / ``ocr_reasons_by_page``: the per-page flags
+      measured EQUAL to the doc-level list on every benchmark document
+      (they only diverge on encoding-broken files, where per-page flags
+      are the richer source anyway — ticket text-quality/02).
+    - ``pages_with_tables`` / ``pages_with_columns`` / ``is_complex_layout``:
+      the same arrays on the PagesMarkdownResult.
+    - ``pdf_type`` / ``confidence``: derived from the per-page OCR share
+      (text_based / scanned / image_based / mixed) — this is a *claim*
+      about routing, not extracted text, so the approximation is honest.
+    - headings: the font-size fallback needs per-glyph data and is
+      SKIPPED; pipe-table blocks (parsed from the same markdown) stay.
+
+    Output text is byte-identical to the full path; only provenance
+    metadata (pdf_type heuristic value, headings blocks) is thinner.
+    The quality-critical text path never touches the skipped calls.
     """
+    if fast:
+        return _extract_ir_fast(os.fspath(path))
     import pdf_inspector
 
     path = os.fspath(path)

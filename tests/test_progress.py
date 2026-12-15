@@ -56,7 +56,7 @@ class _FakeInspector:
 
 
 def _install(monkeypatch: pytest.MonkeyPatch, n: int) -> None:
-    monkeypatch.setattr(core_mod, "route", lambda _path: _FakeInspector(n))
+    monkeypatch.setattr(core_mod, "route", lambda _path, **_kw: _FakeInspector(n))
 
 
 def test_events_order_and_counts(monkeypatch: pytest.MonkeyPatch) -> None:

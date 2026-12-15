@@ -75,6 +75,13 @@ def _pdf_inspector(path: str) -> IR:
     return extract_ir(path)
 
 
+def _pdf_inspector_fast(path: str) -> IR:
+    """One-Rust-call PDF inspect (extract_ir(fast=True)) — the --fast path."""
+    from pdf_router.adapters.pdf_inspector import extract_ir
+
+    return extract_ir(path, fast=True)
+
+
 def _docx_inspector(path: str) -> IR:
     # Native stdlib parser (ADR-0003) — no heavy deps, but keep the lazy
     # shape symmetric with the PDF inspector anyway.
@@ -207,11 +214,17 @@ def get_inspector(fmt: Format) -> Inspector:
         ) from None
 
 
-def route(path: str | Path) -> Inspector:
+def route(path: str | Path, *, fast: bool = False) -> Inspector:
     """Detect the format and return its inspector — the API-boundary gate.
 
     This is what every entry point funnels through (facade, CLI, core).
     Raises :class:`UnsupportedFormatError` before any page work for
     unrecognized content and for recognized-but-unsupported formats.
+
+    ``fast=True`` returns the fast-path inspector where one exists (PDF
+    today); other formats ignore the flag — they are already single-pass.
     """
-    return get_inspector(detect_format(path))
+    fmt = detect_format(path)
+    if fast and fmt is Format.PDF:
+        return _pdf_inspector_fast
+    return get_inspector(fmt)

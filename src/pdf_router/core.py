@@ -176,6 +176,7 @@ def process_pdf(
     progress: "Callable[[ProgressEvent], None] | None" = None,
     ocr_cache: "Any | None" = None,
     content_md5: "str | None" = None,
+    fast: bool = False,
 ) -> tuple[IR, ProcessingReport]:
     """Full routing pipeline. Returns (IR, ProcessingReport).
 
@@ -208,7 +209,7 @@ def process_pdf(
     t0 = time.perf_counter()
     # The format gate: magic bytes decide, not the extension. Raises
     # UnsupportedFormatError before any page work for unrecognized content.
-    inspector = route(pdf_path)
+    inspector = route(pdf_path, fast=fast)
     doc = inspector(pdf_path)
     # ADR-0007: lazy per-run digest wrapper (hashes only if the first OCR
     # page needs a cache key; a caller-supplied content_md5 short-circuits
@@ -300,7 +301,7 @@ def process_pdf(
             # docx/doc return [saved] — annotated at the seam, unpacked per
             # format at the collection points below.
             img_fut: Future[Any] | None = None
-            if output_dir is not None:
+            if output_dir is not None and not (fast and routing_cfg.ocr_fallback_engine == "none"):
                 if source_format == "pdf":
                     img_fut = pool.submit(
                         extract_page_images,

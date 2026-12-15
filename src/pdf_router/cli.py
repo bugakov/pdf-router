@@ -44,6 +44,10 @@ which flags when:
   full pipeline    pdf-router FILE                   # +OCR fallback +images
   no OCR engine    pdf-router --no-ocr FILE          # full path, OCR off
   no sidecar imgs  pdf-router --no-images FILE       # text+OCR, no image files
+
+timing estimate: --info prints pages_needing_ocr; OCR costs ~10s per such
+  page on a 2-CPU host (rapidocr, measured). A 90-page scan is ~15 min;
+  --fast or --no-ocr run in seconds instead. Decide BEFORE the full run.
 """
 
 
@@ -129,6 +133,28 @@ def _parse_renderers(raw: str | None) -> set[str] | None:
     return requested
 
 
+#: Measured rapidocr per-page cost after model warmup on a 2-CPU host
+#: (приказ_25_rotated.pdf, pages 10/20/40: 6.6-10.2s, median 8.9s; the
+#: first page pays ~24s extra for model loading). Rounded up: the
+#: estimate must err on the pessimistic side or it is useless.
+#: workers=2 (the default) halves the wall time, hence /2.
+_OCR_SECONDS_PER_PAGE = 10.0
+_OCR_WORKERS_DEFAULT = 2
+
+
+def _estimate_ocr_seconds(n_ocr_pages: int, workers: int) -> int:
+    """Wall-clock estimate for the OCR portion of a full run, seconds.
+
+    Deliberately a rough upper bound: an agent uses it to choose between
+    the full pipeline and --fast, not to schedule a calendar. 0 when no
+    pages need OCR (the common born-digital case).
+    """
+    if n_ocr_pages <= 0:
+        return 0
+    per_page = _OCR_SECONDS_PER_PAGE + 25.0 / n_ocr_pages  # warmup amortized
+    return int(per_page * n_ocr_pages / max(1, workers)) + 1
+
+
 def _info_payload(fmt: Format, path: Path) -> dict:
     """Build the ``--info`` JSON payload for a detected format (TKT-DX-06).
 
@@ -139,12 +165,16 @@ def _info_payload(fmt: Format, path: Path) -> dict:
         import pdf_inspector
 
         c = pdf_inspector.classify_pdf(str(path))
+        n_ocr = len(c.pages_needing_ocr or [])
         return {
             "source_format": "pdf",
             "pdf_type": c.pdf_type,
             "page_count": c.page_count,
             "confidence": c.confidence,
             "pages_needing_ocr": list(c.pages_needing_ocr or []),
+            "estimated_ocr_seconds": _estimate_ocr_seconds(
+                n_ocr, _OCR_WORKERS_DEFAULT
+            ),
         }
     if fmt is Format.DOCX:
         from pdf_router.adapters.docx import docx_info

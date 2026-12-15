@@ -12,7 +12,10 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from pdf_router import __version__
@@ -107,6 +110,14 @@ def build_parser() -> argparse.ArgumentParser:
         "recovery and sidecar images; text is identical to the full path).",
     )
     parser.add_argument(
+        "--calibrate-ocr",
+        action="store_true",
+        help="Measure THIS host's real OCR speed on a scanned document and "
+        "store it locally (~/.cache/pdf-router/ocr_calibration.json); "
+        "--info then reports precise estimates. Takes ~1 min (3 pages "
+        "after model warmup). Use any PDF with a text layer needing OCR.",
+    )
+    parser.add_argument(
         "input",
         nargs="?",
         help="Input document path (format detected by content; PDF, DOCX, XLSX, DOC, HTML and DJVU today)",
@@ -138,11 +149,50 @@ def _parse_renderers(raw: str | None) -> set[str] | None:
 #: first page pays ~24s extra for model loading). Rounded up: the
 #: estimate must err on the pessimistic side or it is useless.
 #: workers=2 (the default) halves the wall time, hence /2.
+#: This is the FALLBACK used only when no host calibration exists
+#: (see --calibrate-ocr / _load_ocr_calibration); --info then carries
+#: a note telling the estimate is host-uncalibrated.
 _OCR_SECONDS_PER_PAGE = 10.0
 _OCR_WORKERS_DEFAULT = 2
 
+#: Amortized model-warmup cost (seconds), added once per run.
+_OCR_WARMUP_SECONDS = 25.0
 
-def _estimate_ocr_seconds(n_ocr_pages: int, workers: int) -> int:
+#: Host calibration file: written by --calibrate-ocr, read by --info.
+#: ~/.cache/pdf-router/ocr_calibration.json (XDG_CACHE_HOME respected).
+_CALIBRATION_FILENAME = "ocr_calibration.json"
+
+
+def _calibration_path() -> Path:
+    """Host-local calibration file path (XDG cache dir)."""
+    base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    return base / "pdf-router" / _CALIBRATION_FILENAME
+
+
+def _load_ocr_calibration() -> dict | None:
+    """Load the host calibration written by --calibrate-ocr, or None.
+
+    Malformed/stale files degrade to None (the fallback estimate) — a bad
+    calibration must never break --info; the note then tells the truth.
+    """
+    p = _calibration_path()
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        per_page = float(data["seconds_per_page"])
+        if per_page <= 0:
+            return None
+        return {
+            "seconds_per_page": per_page,
+            "warmup_seconds": float(data.get("warmup_seconds", _OCR_WARMUP_SECONDS)),
+            "calibrated_at": str(data.get("calibrated_at", "")),
+            "host": str(data.get("host", "")),
+            "engine": str(data.get("engine", "")),
+        }
+    except Exception:
+        return None
+
+
+def _estimate_ocr_seconds(n_ocr_pages: int, workers: int, per_page: float) -> int:
     """Wall-clock estimate for the OCR portion of a full run, seconds.
 
     Deliberately a rough upper bound: an agent uses it to choose between
@@ -151,8 +201,66 @@ def _estimate_ocr_seconds(n_ocr_pages: int, workers: int) -> int:
     """
     if n_ocr_pages <= 0:
         return 0
-    per_page = _OCR_SECONDS_PER_PAGE + 25.0 / n_ocr_pages  # warmup amortized
-    return int(per_page * n_ocr_pages / max(1, workers)) + 1
+    warmup = _OCR_WARMUP_SECONDS / n_ocr_pages  # amortized
+    return int((per_page + warmup) * n_ocr_pages / max(1, workers)) + 1
+
+
+def _run_ocr_calibration(input_path: Path, config: RouterConfig) -> int:
+    """Measure this host's per-page OCR cost; store it for --info.
+
+    Warms the engine on one page, then times 3 pages; the median is the
+    calibrated seconds_per_page. Writes ~/.cache/pdf-router/ocr_calibration.json.
+    Never raises: a failed calibration exits 1 with a message (the
+    fallback estimate in --info keeps working).
+    """
+    import platform
+
+    from pdf_router.ocr import ocr_page, OcrError
+
+    engine = config.routing.ocr_fallback_engine
+    try:
+        t0 = time.perf_counter()
+        ocr_page(str(input_path), 0, config)  # warmup: model load + first inference
+        warmup = time.perf_counter() - t0
+    except OcrError as exc:
+        print(
+            f"error: calibration OCR failed on page 1: {exc}\n"
+            "hint: --calibrate-ocr needs a PDF with pages needing OCR and a "
+            "working engine (config: [routing].ocr_fallback_engine)",
+            file=sys.stderr,
+        )
+        return 1
+
+    samples: list[float] = []
+    for pg in (1, 2, 3):
+        try:
+            t0 = time.perf_counter()
+            ocr_page(str(input_path), pg, config)
+            samples.append(time.perf_counter() - t0)
+        except OcrError as exc:
+            print(f"warning: page {pg + 1} failed, skipping sample: {exc}", file=sys.stderr)
+    if not samples:
+        print("error: no calibration samples collected", file=sys.stderr)
+        return 1
+
+    per_page = sorted(samples)[len(samples) // 2]  # median: robust to one outlier
+    record = {
+        "seconds_per_page": round(per_page, 2),
+        "warmup_seconds": round(warmup, 1),
+        "calibrated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "host": platform.node() or "unknown",
+        "cpu_count": os.cpu_count() or 0,
+        "engine": engine,
+        "samples_s": [round(s, 2) for s in samples],
+    }
+    p = _calibration_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    print(
+        f"calibrated: {per_page:.2f}s/page (median of {len(samples)}), "
+        f"warmup {warmup:.1f}s, engine {engine} -> {p}"
+    )
+    return 0
 
 
 def _info_payload(fmt: Format, path: Path) -> dict:
@@ -166,16 +274,31 @@ def _info_payload(fmt: Format, path: Path) -> dict:
 
         c = pdf_inspector.classify_pdf(str(path))
         n_ocr = len(c.pages_needing_ocr or [])
-        return {
+        calib = _load_ocr_calibration()
+        payload: dict = {
             "source_format": "pdf",
             "pdf_type": c.pdf_type,
             "page_count": c.page_count,
             "confidence": c.confidence,
             "pages_needing_ocr": list(c.pages_needing_ocr or []),
             "estimated_ocr_seconds": _estimate_ocr_seconds(
-                n_ocr, _OCR_WORKERS_DEFAULT
+                n_ocr,
+                _OCR_WORKERS_DEFAULT,
+                calib["seconds_per_page"] if calib else _OCR_SECONDS_PER_PAGE,
             ),
         }
+        if n_ocr > 0:
+            if calib:
+                payload["estimate_source"] = (
+                    f"host-calibrated {calib['calibrated_at']} on {calib['host']}"
+                )
+            else:
+                payload["estimate_source"] = (
+                    "uncalibrated: assumes ~10s/OCR page on a 2-CPU host; "
+                    "run 'pdf-router --calibrate-ocr FILE' once for a precise "
+                    "host estimate"
+                )
+        return payload
     if fmt is Format.DOCX:
         from pdf_router.adapters.docx import docx_info
 
@@ -282,6 +405,11 @@ def main(argv: list[str] | None = None) -> int:
     # the CLI bridges the TOML paths into the process env here. The library
     # itself never writes os.environ.
     wire_pdf_inspector_env(cfg)
+
+    # --calibrate-ocr: measure THIS host's OCR speed once, store locally;
+    # --info uses the calibration (or an explicit uncalibrated note).
+    if args.calibrate_ocr:
+        return _run_ocr_calibration(input_path, cfg)
 
     # Output policy belongs to the caller: the CLI resolves the single output
     # directory (--out > [renderers].output_dir > ./out) and passes it

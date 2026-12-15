@@ -28,10 +28,31 @@ DEFAULT_CONFIG_NAME = "router.toml"
 VALID_RENDERERS = ("md", "chunks", "json", "docling", "zvec")
 
 
+#: The exit-code contract (locked; also asserted in tests): the only way an
+#: agent (or script) tells "keep the output" from "the document is dead".
+#: Mirrors the module docstring — one source of truth, two surfaces.
+EXIT_CODES_EPILOG = """\
+exit codes:
+  0  success        — all outputs written, trust them
+  1  usage error    — bad flag / file not found / invalid config; nothing ran
+  2  partial success— outputs ARE written, but some pages failed (see stderr)
+  3  document death — the document itself is unreadable/corrupt; do not retry
+
+which flags when:
+  quick look       pdf-router --info FILE            # metadata only, no render
+  fast text        pdf-router --fast FILE            # pdf-inspector speed, no OCR
+  full pipeline    pdf-router FILE                   # +OCR fallback +images
+  no OCR engine    pdf-router --no-ocr FILE          # full path, OCR off
+  no sidecar imgs  pdf-router --no-images FILE       # text+OCR, no image files
+"""
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pdf-router",
         description="Deterministic PDF -> LLM-ready Markdown router.",
+        epilog=EXIT_CODES_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--version", action="version", version=f"pdf-router {__version__}")
     parser.add_argument(

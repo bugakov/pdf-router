@@ -112,10 +112,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--calibrate-ocr",
         action="store_true",
-        help="Measure THIS host's real OCR speed on a scanned document and "
-        "store it locally (~/.cache/pdf-router/ocr_calibration.json); "
-        "--info then reports precise estimates. Takes ~1 min (3 pages "
-        "after model warmup). Use any PDF with a text layer needing OCR.",
+        help="Measure THIS host's real OCR speed and store it locally "
+        "(~/.cache/pdf-router/ocr_calibration.json); --info then reports "
+        "precise estimates. Takes ~1 min (3 pages after model warmup). "
+        "PICK A REPRESENTATIVE FILE: pages 1-4 must OCR successfully, and "
+        "per-page cost varies with content (dense tables ~10-15s, plain "
+        "text ~6-9s) — calibrate on a document typical of your workload, "
+        "or the estimate will be off in that direction.",
     )
     parser.add_argument(
         "input",
@@ -212,6 +215,20 @@ def _run_ocr_calibration(input_path: Path, config: RouterConfig) -> int:
     calibrated seconds_per_page. Writes ~/.cache/pdf-router/ocr_calibration.json.
     Never raises: a failed calibration exits 1 with a message (the
     fallback estimate in --info keeps working).
+
+    Choosing the calibration file (the only judgement call here):
+
+    - Pages 1-4 must OCR successfully (non-empty text) — otherwise the
+      run exits 1 or skips samples; a born-digital file technically works
+      but is not representative.
+    - Per-page cost varies with CONTENT, not just the host: dense tables
+      ~10-15s, plain text ~6-9s, A3 drawings more. A calibration on a
+      thin pamphlet under-estimates a tables-heavy workload and vice
+      versa. Calibrate on a document typical of what this host will
+      actually process.
+    - Re-run when the host, engine config or workload mix changes; the
+      record carries calibrated_at/host/engine so --info can tell how
+      fresh the number is.
     """
     import platform
 

@@ -97,12 +97,14 @@ __all__ = [
     "ProgressEvent",
     "UnsupportedFormatError",
     "convert",
+    "convert_no_ocr",
     "iter_zvec_docs",
     "iter_zvec_records",
     "load_config",
     "params_fingerprint",
     "pdf_router_native",
     "process_pdf",
+    "process_pdf_no_ocr",
     "render_chunks",
     "render_docling",
     "render_json",
@@ -253,6 +255,8 @@ def process_pdf(
     progress: "Callable[[ProgressEvent], None] | None" = None,
     ocr_cache: "Any | None" = None,
     content_md5: str | None = None,
+    no_ocr: bool = False,
+    **kwargs: Any,
 ) -> tuple[IR, ProcessingReport]:
     """Run the full routing pipeline. Returns ``(IR, ProcessingReport)``.
 
@@ -302,6 +306,19 @@ def process_pdf(
             cancelled pages count as failed.
     """
     cfg = _coerce_config(config)
+    _disable_ocr = bool(no_ocr)
+    if "ocr" in kwargs and kwargs.get("ocr") in (False, "none", "off", "disabled", "no_ocr"):
+        _disable_ocr = True
+    if "ocr_enabled" in kwargs and kwargs.get("ocr_enabled") is False:
+        _disable_ocr = True
+    if kwargs.get("disable_ocr"):
+        _disable_ocr = True
+    if kwargs.get("without_ocr"):
+        _disable_ocr = True
+    if "ocr_engine" in kwargs and kwargs.get("ocr_engine") is None:
+        _disable_ocr = True
+    if _disable_ocr:
+        cfg.routing.ocr_fallback_engine = "none"
     out_dir = Path(output_dir) if output_dir is not None else None
     ir, report = _pipeline(
         str(pdf_path),
@@ -316,12 +333,24 @@ def process_pdf(
     return ir, report
 
 
+def process_pdf_no_ocr(pdf_path: str | Path, **kwargs: Any) -> tuple[IR, ProcessingReport]:
+    """Convenience wrapper: run the pipeline with OCR disabled."""
+    return process_pdf(pdf_path, no_ocr=True, **kwargs)
+
+
+def convert_no_ocr(pdf_path: str | Path, **kwargs: Any) -> str:
+    """Convenience wrapper: convert with OCR disabled."""
+    return convert(pdf_path, no_ocr=True, **kwargs)
+
+
 def convert(
     pdf_path: str | Path,
     *,
     config: str | Path | RouterConfig | None = None,
     strict: bool = False,
     progress: "Callable[[ProgressEvent], None] | None" = None,
+    no_ocr: bool = False,
+    **kwargs: Any,
 ) -> str:
     """Convert a PDF to LLM-ready Markdown in one call.
 
@@ -347,7 +376,15 @@ def convert(
     forwarded verbatim.
     """
     cfg = _coerce_config(config)
-    ir, _ = process_pdf(pdf_path, config=cfg, strict=strict, progress=progress)
+    _disable_ocr = bool(no_ocr) or any(
+        kwargs.get(k) in (False, "none", "off", "disabled", "no_ocr")
+        for k in ("ocr",)
+    ) or bool(kwargs.get("disable_ocr")) or bool(kwargs.get("without_ocr"))
+    if _disable_ocr:
+        cfg.routing.ocr_fallback_engine = "none"
+    ir, _ = process_pdf(
+        pdf_path, config=cfg, strict=strict, progress=progress, no_ocr=_disable_ocr, **kwargs
+    )
     return render_markdown(ir, config=cfg)
 
 

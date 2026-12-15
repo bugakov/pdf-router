@@ -734,6 +734,8 @@ def ocr_page(
     elif engine == "deepseek_ocr":
         md = _ocr_deepseek(pdf_path, page_idx, params)
         return md, engine, _boxless_blocks(md)
+    elif engine == "none":
+        raise OcrError("OCR disabled (ocr_fallback_engine='none')")
     else:
         raise OcrError(f"unknown ocr_fallback_engine: {engine!r}")
 

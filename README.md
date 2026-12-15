@@ -45,6 +45,9 @@ pdf-router path/to/приложение.doc
 # Only the markdown output
 pdf-router --render md path/to/file.pdf
 
+# Run without OCR (born-digital / text-layer only; no OCR extras needed)
+pdf-router --no-ocr path/to/file.pdf
+
 # The Docling interchange document (needs the `docling` extra)
 pdf-router --render docling path/to/file.pdf
 

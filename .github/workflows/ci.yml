@@ -12,8 +12,10 @@ env:
 jobs:
   rust-ci:
     name: Rust (Format, Clippy, Test, Build)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      PYO3_PYTHON: /usr/bin/python3
     steps:
       - uses: actions/checkout@v4
 
@@ -31,10 +33,10 @@ jobs:
       - name: Clippy Linter
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Install system tools (djvulibre, tesseract)
+      - name: Install system tools (djvulibre, tesseract, python3-dev)
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q djvulibre-bin tesseract-ocr
+          sudo apt-get install -y -q djvulibre-bin tesseract-ocr python3-dev libpython3-dev
 
       - name: Workspace Tests
         run: cargo test --workspace --verbose
@@ -51,7 +53,7 @@ jobs:
 
   python-ci:
     name: Python (Ruff, Mypy, Pytest)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -98,7 +100,7 @@ jobs:
 
   wheel-ci:
     name: Maturin Wheel & End-to-End Parity Gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
